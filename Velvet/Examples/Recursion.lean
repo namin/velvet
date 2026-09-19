@@ -1,203 +1,205 @@
-import Mathlib.Algebra.BigOperators.Intervals
-import Mathlib.Algebra.Ring.Int.Defs
+module
 
-import Velvet.Std
-import CaseStudies.TestingUtil
+public import Velvet
+public meta import Velvet
 
-set_option loom.semantics.termination "total"
-set_option loom.semantics.choice "demonic"
+open Std.Internal.Do
+open Lean.Order
+open WPPartial
 
-method simple_recursion (x : Nat) return (res: Nat)
-  require True
-  ensures res = x
+method rec countUp (n : Nat)
+  returns (res : Nat)
+  ensures res_eq: res = n
+do
+  match n with
+  | .zero => pure 0
+  | .succ k =>
+    let b ← countUp k
+    pure (Nat.succ b)
+
+prove_correct countUp by
+  intro n
+  induction n with
+  | zero => unfold countUp; velvet_vcgen with finish
+  | succ k ih => unfold countUp; velvet_vcgen with finish
+
+@[expose, grind]
+public def fibAccSpec : Nat → Nat → Nat → Nat
+  | 0, a, _ => a
+  | n + 1, a, b => fibAccSpec n b (a + b)
+
+@[grind =]
+public theorem fibAccSpec_add (n a b c d : Nat) :
+    fibAccSpec n (a + c) (b + d) = fibAccSpec n a b + fibAccSpec n c d := by
+  induction n generalizing a b c d with
+  | zero => rfl
+  | succ n ih =>
+    simp [fibAccSpec]
+    have : a + c + (b + d) = a + b + (c + d) := by omega
+    rw [this]
+    exact ih b (a + b) d (c + d)
+
+method rec fibAcc (n : Nat) (a : Nat) (b : Nat)
+  returns (res : Nat)
+  ensures res = fibAccSpec n a b
+do
+  match n with
+  | .zero => pure a
+  | .succ k =>
+    let res ← fibAcc k b (a + b)
+    pure res
+
+prove_correct fibAcc by
+  intro n
+  induction n with
+  | zero => intro a b; rw [fibAcc.eq_1]; velvet_vcgen with finish
+  | succ k ih => intro a b; rw [fibAcc.eq_2]; velvet_vcgen [ih] with finish
+
+@[grind =]
+theorem fibAccSpec_succ_0 (n : Nat) : fibAccSpec (n + 1) 0 1 = fibAccSpec n 1 1 := rfl
+
+@[grind =]
+theorem fibAccSpec_succ_1 (n : Nat) : fibAccSpec (n + 1) 1 1 = fibAccSpec n 0 1 + fibAccSpec n 1 1 := by
+  have : fibAccSpec (n + 1) 1 1 = fibAccSpec n 1 (1 + 1) := rfl
+  rw [this]
+  have h := fibAccSpec_add n 0 1 1 1
+  rw [Nat.zero_add] at h
+  exact h
+
+method fibWhile (n : Nat) returns (res : Nat)
+  ensures res = fibAccSpec n 0 1
+do
+  let mut a := 0
+  let mut b := 1
+  let mut i := 0
+  while loop_cond : i < n
+    invariant fib_state : a = fibAccSpec i 0 1 ∧ b = fibAccSpec i 1 1 ∧ i ≤ n
+    decreasing remaining : n - i
+    done_with fib_done : i = n
   do
-    if x = 0 then
-      return 0
-    else
-      let pre_res ← simple_recursion (x - 1)
-      return pre_res + 1
+    let next := a + b
+    a := b
+    b := next
+    i := i + 1
+  return a
 
-prove_correct simple_recursion by
-  loom_solve
+prove_correct fibWhile by
+  velvet_vcgen [fibWhile, fibAccSpec] with finish
 
-
-method pickGreater (inp: Nat) return (res: Nat)
-  ensures res > inp + 10
+method fibFor (n : Nat) returns (res : Nat)
+  ensures res = fibAccSpec n 0 1
+do
+  let mut a := 0
+  let mut b := 1
+  let mut i := 0
+  assert hi : i = 0
+  for j in List.range n
+    invariant cursor_index : i = j
+    invariant fib_values : a = fibAccSpec i 0 1 ∧ b = fibAccSpec i 1 1
+    invariant index_bound : i ≤ n
+    done_with fib_done : i = n ∧ a = fibAccSpec n 0 1
   do
-    let ans :| ans > inp + 200
-    return ans
+    let next := a + b
+    a := b
+    b := next
+    i := i + 1
+  return a
 
-prove_correct pickGreater by
-  loom_solve
-  exists (inp + 201)
-  omega
+theorem fibFor_correct : fibFor.spec_triple := by
+  unfold fibFor.spec_triple
+  velvet_vcgen [fibFor, fibAccSpec] with finish
 
-method pickGreaterN (n: Nat) return (res: Nat)
-  ensures res >= n * 10
-  do
-    if n = 0 then
-      return 0
-    else
-      let pre_res ← pickGreaterN (n - 1)
-      let pre_res_big ← pickGreater pre_res
-      return pre_res_big
+method rec spinRec returns (res : Nat) in Option
+  signals True
+  ensures res = 2
+do
+  spinRec
 
-prove_correct pickGreaterN by
-  loom_solve
+prove_correct spinRec by
+  refine spinRec.fixpoint_induct (motive := spinRec.fixpoint_triple_motive) ?_ ?_
+  · apply admissible_triple
+    intro _
+    simp [Named.mk]
+  · intro p ih
+    velvet_vcgen [ih] with finish
 
-@[grind]
-def fact (n: Nat): Nat :=
+method rec spinRecStateM returns (res : Nat) in StateT Nat Option
+  requires (s : Nat) => True
+  signals True
+  ensures (s : Nat) => res = 2
+do
+  spinRecStateM
+
+prove_correct spinRecStateM by
+  refine spinRecStateM.fixpoint_induct (motive := spinRecStateM.fixpoint_triple_motive) ?_ ?_
+  · apply admissible_triple
+    intro _
+    simp [Named.mk]
+  · intro p ih
+    velvet_vcgen [ih] with finish
+
+/- Parameterized recursive method (1 argument) with automatically synthesized fixpoint_triple_motive -/
+method rec countdownRec (n : Nat) returns (res : Nat) in Option
+  signals True
+  ensures res = 0
+do
   if n = 0 then
-    0
+    return 0
   else
-    n * fact (n - 1)
+    countdownRec (n - 1)
 
-method calc_fact (n: Nat) return (res: Nat)
-  ensures fact n = res
-  do
-    if n = 0 then
-      return 0
-    else
-      let mut i := 0
-      let mut ans := 0
-      let pre_res_n ← calc_fact (n - 1)
-      while i < n
-        invariant i <= n
-        invariant i * pre_res_n = ans
-        decreasing n - i
-        do
-          let pre_res ← calc_fact (n - 1)
-          ans := ans + pre_res
-          i := i + 1
-      return ans
+prove_correct countdownRec by
+  intro n
+  refine countdownRec.fixpoint_induct (motive := countdownRec.fixpoint_triple_motive) ?_ ?_ n
+  · apply admissible_pi_triple
+    intro _
+    simp [Named.mk]
+  · intro p ih n
+    velvet_vcgen [ih] with finish
 
-prove_correct calc_fact by
-  loom_solve
+/-! Recursive method using `partial_fixpoint` with ghost variable `given (g : Nat)` -/
+method rec spinWithGiven returns (res : Nat) in Option
+  given (g : Nat)
+  signals True
+  ensures res = 2 ∧ g = g
+do
+  spinWithGiven
 
+prove_correct spinWithGiven by
+  refine spinWithGiven.fixpoint_induct (motive := spinWithGiven.fixpoint_triple_motive) ?_ ?_
+  · apply admissible_pi
+    intro g
+    apply admissible_triple
+    intro _
+    simp [Named.mk]
+  · intro p ih g
+    have ih_g := ih g
+    velvet_vcgen [ih_g] with finish
 
-method SimpleOption (x: Option Nat) return (res: Nat)
-  ensures res > 0
-  do
-    let rs ← match x with
-    | some re =>
-      let s := re + 2
-      pure s
-    | none =>
-      pure 1
-    return rs
+#check @spinWithGiven.spec
 
-prove_correct SimpleOption by
-  cases x <;> loom_solve
+/-! Parameterized recursive method with program parameter `(n : Nat)` and ghost `given (g : Nat)` -/
+method rec countdownWithGiven (n : Nat) returns (res : Nat) in Option
+  given (g : Nat)
+  signals True
+  ensures res = 0 ∧ g = g
+do
+  if n = 0 then
+    return 0
+  else
+    countdownWithGiven (n - 1)
 
-method SimpleList (li: List Nat) return (res: Nat)
-  ensures res > 0
-  do
-    match li with
-    | x :: xs =>
-      let prev ← SimpleList xs
-      return (prev + x)
-    | [] =>
-      return 1
+prove_correct countdownWithGiven by
+  refine countdownWithGiven.fixpoint_induct (motive := countdownWithGiven.fixpoint_triple_motive) ?_ ?_
+  · apply admissible_pi_apply (P := fun _ c => ∀ (g : Nat), ⦃ True ⦄ c ⦃ fun res => ⌜⟪ensures1 : res = 0 ∧ g = g⟫⌝; ⌜⟪signals1 : True⟫⌝ ⦄)
+    intro n
+    apply admissible_pi
+    intro g
+    apply admissible_triple
+    intro _
+    simp [Named.mk]
+  · intro p ih n g
+    have ih_n_g := ih (n - 1) g
+    velvet_vcgen [ih_n_g] with finish
 
-prove_correct SimpleList by
-  loom_solve
-
-@[reducible]
-def contains (tree: mt1 β) (elem: β) :=
-  match tree with
-  | .Leaf res => res = elem
-  | .Empty => False
-  | .Node l r res => res = elem ∨ contains l elem ∨ contains r elem
-
-@[reducible]
-def ordered_tree [LT β] (tree: mt1 β) :=
-  match tree with
-  | .Leaf _ => True
-  | .Empty => True
-  | .Node l r elem => ordered_tree l ∧ ordered_tree r ∧
-    (∀ x, contains l x → x < elem) ∧
-    (∀ x, contains r x → x > elem)
-
-set_option maxHeartbeats 2000000
-
-method insertTree (tree: mt1 Nat) (elem: Nat) return (res: mt1 Nat)
-  require ordered_tree tree
-  ensures contains res elem
-  ensures ordered_tree res
-  ensures ∀ x, (x = elem ∨ contains tree x) ↔ contains res x
-  do
-    let rs ← match tree with
-      | .Node l r el =>
-        if el = elem then
-          pure tree
-        else
-          if el < elem then
-            let right_res ← insertTree r elem
-            pure (.Node l right_res el)
-          else
-            let left_res ← insertTree l elem
-            pure (.Node left_res r el)
-      | .Leaf el =>
-        if el = elem then
-          pure tree
-        else
-          if el < elem then
-            pure (.Node (.Leaf el) (.Empty) elem)
-          else
-            pure (.Node (.Empty) (.Leaf el) elem)
-      | .Empty =>
-        pure (.Leaf elem)
-    return rs
-
-prove_correct insertTree by
-  cases tree <;> loom_solve
-
-method complex_measure_binsearch (l : Nat) (r: Nat) (x: Nat) return (res: Nat)
-  require l * l ≤ x
-  require x < r * r
-  ensures res * res ≤ x
-  ensures x ≤ (res + 1) * (res + 1)
-  do
-    if l + 1 >= r then
-      return l
-    else
-      let m := l + (r - l) / 2
-      if m * m ≤ x then
-        let pre_res_l ← complex_measure_binsearch m r x
-        return pre_res_l
-      else
-        let pre_res_r ← complex_measure_binsearch l m x
-        return pre_res_r
-
-prove_correct complex_measure_binsearch by
-  loom_solve
-  {
-    have eq: l * l < r * r := by grind
-    have : l < r := by exact Nat.mul_self_lt_mul_self_iff.mp eq
-    grind
-  }
-  -- have eq: l < r := by
-
-
-method pow2 (n: Nat) return (res: Nat)
-  ensures 2 ^ n = res
-  do
-    if n = 0 then
-      return 1
-    else
-      let mut i := 0
-      let mut ans := 1
-      while i < n
-        invariant i <= n
-        invariant 2 ^ i = ans
-        decreasing n - i
-        do
-          let pre_res ← pow2 i
-          ans := ans + pre_res
-          i := i + 1
-      return ans
-
--- lemma po2zer: 2 ^ 0 = 1 := by rfl
-
-prove_correct pow2 by
-  loom_solve
+#check @countdownWithGiven.spec

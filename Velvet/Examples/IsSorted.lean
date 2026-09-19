@@ -1,51 +1,55 @@
-import Velvet.Std
-import CaseStudies.TestingUtil
+module
 
-set_option loom.semantics.termination "partial"
-set_option loom.semantics.choice "demonic"
+public import Velvet
+public meta import Velvet
 
+open Std.Internal.Do
 
-method IsSorted(a: Array Int) return (sorted: Bool)
-    require a.size > 0
-    ensures sorted ↔ (∀ i j, 0 ≤ i ∧ i < j ∧ j < a.size → a[i]! ≤ a[j]!)
+@[grind →]
+public theorem adjacent_to_global_sorted {a : Array Int}
+    (h_adjacent : ∀ k, k < a.size - 1 → a[k]! ≤ a[k + 1]!) :
+    ∀ i j, i < j → j < a.size → a[i]! ≤ a[j]! := by
+  intro i j
+  induction j with
+  | zero => intro h _; omega
+  | succ j ih =>
+    intro hij hjlt
+    by_cases h : i = j
+    · subst h
+      exact h_adjacent _ (by omega)
+    · have h1 := ih (by omega) (by omega)
+      have h2 := h_adjacent j (by omega)
+      omega
+
+@[grind →]
+public theorem not_sorted_of_inversion {a : Array Int} {k : Nat}
+    (hk : k < a.size - 1) (hinv : a[k + 1]! < a[k]!) :
+    ¬ (∀ i j, i < j → j < a.size → a[i]! ≤ a[j]!) := by
+  intro h
+  have := h k (k + 1) (by omega) (by omega)
+  omega
+
+method isSorted (a : Array Int)
+  returns (sorted : Bool)
+  requires size_gt_0: a.size > 0
+  ensures sorted_iff: sorted = true ↔
+    (∀ i j, i < j → j < a.size → a[i]! ≤ a[j]!)
 do
-    let mut sorted := true
-    let mut i := 0
-    while i < a.size - 1 ∧ sorted
-        invariant 0 ≤ i ∧ i ≤ a.size - 1
-        invariant sorted = true → (∀ k, 0 ≤ k ∧ k < i → a[k]! ≤ a[k+1]!)
-        invariant sorted = false → ∃ k, 0 ≤ k ∧ k < a.size - 1 ∧ a[k]! > a[k+1]!
-        done_with (i = a.size - 1 ∨ sorted = false)
-    do
-        if a[i]! > a[i+1]! then
-            sorted := false
-        i := i + 1
-    return sorted
+  let mut sorted := true
+  let mut i : Nat := 0
+  while loop_cond: i < a.size - 1 ∧ sorted = true
+    invariant idx_bounded: i ≤ a.size - 1
+    invariant ok_prefix: sorted = true → (∀ k, k < i → a[k]! ≤ a[k + 1]!)
+    invariant found_inversion: sorted = false → ∃ k, k < a.size - 1 ∧ a[k]! > a[k + 1]!
+    decreasing by_remaining: a.size - 1 - i
+    done_with done: i = a.size - 1 ∨ sorted = false
+  do
+    if a[i]! > a[i + 1]! then
+      sorted := false
+    else
+      sorted := sorted
+    i := i + 1
+  return sorted
 
--- Helper function that proves transitivity recursively
-def chain_le (a : Array Int) (h_adjacent : ∀ k, 0 ≤ k ∧ k < a.size - 1 → a[k]! ≤ a[k+1]!)
-    (i j : Nat) (h_i_ge : 0 ≤ i) (h_i_lt_j : i < j) (h_j_lt_size : j < a.size) : a[i]! ≤ a[j]! :=
-  if h : j = i + 1 then by
-    -- Base case: adjacent elements
-    rw [h]
-    exact h_adjacent i ⟨h_i_ge, by omega⟩
-  else by
-    -- Recursive case: use transitivity
-    have h_next : i + 1 < j := by omega
-    have h_step1 := h_adjacent i ⟨h_i_ge, by omega⟩
-    have h_step2 := chain_le a h_adjacent (i + 1) j (by omega) h_next (by omega)
-    exact le_trans h_step1 h_step2
-termination_by j - i
-
--- Main helper lemma
-lemma adjacent_to_global_sorted (a : Array Int) :
-    (∀ k, 0 ≤ k ∧ k < a.size - 1 → a[k]! ≤ a[k+1]!) →
-    (∀ i j, 0 ≤ i ∧ i < j ∧ j < a.size → a[i]! ≤ a[j]!) := by
-  intro h_adjacent i j h_bounds
-  have ⟨h_i_ge, h_i_lt_j, h_j_lt_size⟩ := h_bounds
-  exact chain_le a h_adjacent i j h_i_ge h_i_lt_j h_j_lt_size
-
-attribute [grind] adjacent_to_global_sorted
-
-prove_correct IsSorted by
-  loom_solve
+prove_correct isSorted by
+  velvet_vcgen [isSorted] with finish

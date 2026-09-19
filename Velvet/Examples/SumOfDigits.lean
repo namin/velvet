@@ -1,43 +1,39 @@
-import Velvet.Std
-import CaseStudies.TestingUtil
+module
 
-set_option loom.semantics.termination "partial"
-set_option loom.semantics.choice "demonic"
+public import Velvet
+public meta import Velvet
 
-def SumDigits (n: Nat): Nat :=
-  if n = 0 then 0
-  else (n % 10) + SumDigits (n / 10)
-termination_by n
-decreasing_by grind
+open Std.Internal.Do
 
-method SumOfDigits (number: Nat) return (sum: Nat)
-    ensures sum = SumDigits number
+/-!
+# Sum of digits
+
+Port of `velvet-dev/Velvet/Examples/SumOfDigits.lean`: repeatedly peel off the last
+decimal digit, maintaining `sum + sumDigits n = sumDigits number`.
+-/
+
+/-- Recursive specification of the digit sum. -/
+@[grind ]
+public def sumDigits (n : Nat) : Nat :=
+  if n = 0 then 0 else n % 10 + sumDigits (n / 10)
+
+-- The loop peels off one digit per iteration; the measure is `n` itself.
+method sumOfDigits (number : Nat)
+  returns (sum : Nat)
+  ensures sum_is: sum = sumDigits number
 do
-    let mut sum := 0
-    let mut n := number
-    while n > 0
-        invariant sum + SumDigits n = SumDigits number
-        invariant 0 ≤ sum
-        done_with n = 0
-    do
-        let digit := n % 10
-        sum := sum + digit
-        n := n / 10
-    return sum
+  let mut sum := 0
+  let mut n := number
+  while loop_cond: n > 0
+    invariant digit_sum: sum + sumDigits n = sumDigits number
+    invariant sum_nonneg: 0 ≤ sum
+    decreasing by_n: n
+    done_with zero: n = 0
+  do
+    let digit := n % 10
+    sum := sum + digit
+    n := n / 10
+  return sum
 
--- Key lemma: SumDigits unfolds according to its definition when n > 0
-lemma SumDigits_unfold (n : Nat) (h : n > 0) :
-  SumDigits n = (n % 10) + SumDigits (n / 10) := by
-  rw [SumDigits]
-  have h' : n ≠ 0 := Nat.ne_of_gt h
-  simp [h']
-
--- Additional lemma: SumDigits is 0 when n = 0
-lemma SumDigits_zero : SumDigits 0 = 0 := by
-  unfold SumDigits
-  simp
-
-attribute [grind] Nat.mod_add_div SumDigits_unfold SumDigits_zero
-
-prove_correct SumOfDigits by
-  loom_solve
+prove_correct sumOfDigits by
+  velvet_vcgen [sumOfDigits] with finish

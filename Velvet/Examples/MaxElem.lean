@@ -1,36 +1,35 @@
-import Velvet.Std
-import CaseStudies.TestingUtil
+module
 
-set_option loom.semantics.termination "partial"
-set_option loom.semantics.choice "demonic"
+public import Velvet
+public meta import Velvet
 
-section MaxElem
+open Std.Internal.Do
 
 @[grind]
-def isMax (mx: Int) (arr: Array Int) :=
-    forall i, ( h: i < arr.size ) -> mx >= (arr[i]'h)
+public def isMax (mx : Int) (arr : Array Int) : Prop :=
+  ∀ i, (h : i < arr.size) → mx ≥ arr[i]'h
 
-method maxElem (arr: Array Int) return (res: Int)
-  require arr.size > 0
-  ensures isMax res arr
+method maxElem (arr : Array Int)
+  returns (res : Int)
+  requires size_gt_0: arr.size > 0
+  ensures max_is: isMax res arr
+do
+  let mut i : Nat := 0
+  let mut mx := arr[0]!
+  i := i + 1
+  while loop_cond: i < arr.size
+    invariant idx_bounded: i ≤ arr.size
+    invariant prefix_max: ∀ j, j < i → mx ≥ arr[j]!
+    decreasing loop_var_size : arr.size - i
+    done_with scanned_all: i = arr.size
   do
-    let mut i := 0
-    let mut mx := arr[i]!
+    if arr[i]! > mx then
+      mx := arr[i]!
+    else
+      mx := mx
     i := i + 1
-    while i < arr.size
-    invariant 0 <= i ∧ i <= arr.size
-    invariant forall j, j < i -> mx >= arr[j]!
-    done_with i = arr.size
-    do
-      let elem := arr[i]!
-      if elem > mx then
-        mx := elem
-      else
-        mx := mx
-      i := i + 1
-    return mx
+  return mx
 
 prove_correct maxElem by
-  loom_solve
+  velvet_vcgen [maxElem] with finish
 
-end MaxElem
