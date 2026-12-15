@@ -3,7 +3,7 @@ module
 public import Velvet
 public meta import Velvet
 
-open Std.Internal.Do Named Loop Specs WPPartial Lean.Order
+open Std.WP Named Loop Specs WPPartial Lean.Order
 
 /-
 # Error message examples
@@ -117,7 +117,7 @@ do
 /- Partial correctness while loop in a monad stack lacking a partial-loop instance. -/
 @[expose] public def NoCCPOMonad (α : Type) : Type := Option α
 public instance : Monad NoCCPOMonad := inferInstanceAs (Monad Option)
-public instance : WPMonad NoCCPOMonad Prop Prop := inferInstanceAs (WPMonad Option Prop Prop)
+public instance : WPMonad NoCCPOMonad Prop (Unit → Prop) := inferInstanceAs (WPMonad Option Prop (Unit → Prop))
 
 /--
 error: failed to synthesize instance of type class
@@ -142,7 +142,7 @@ do
 /- Partial correctness while loop in a monad with CCPO & MonoBind but lacking WPPartial instance. -/
 @[expose] public def NoWPPartialMonad (α : Type) : Type := Option α
 public instance : Monad NoWPPartialMonad := inferInstanceAs (Monad Option)
-public instance : WPMonad NoWPPartialMonad Prop Prop := inferInstanceAs (WPMonad Option Prop Prop)
+public instance : WPMonad NoWPPartialMonad Prop (Unit → Prop) := inferInstanceAs (WPMonad Option Prop (Unit → Prop))
 public instance (α : Type) : CCPO (NoWPPartialMonad α) := inferInstanceAs (CCPO (Option α))
 public instance : MonoBind NoWPPartialMonad where
   bind_mono_left := MonoBind.bind_mono_left (m := Option)
@@ -164,9 +164,8 @@ do
 /--
 error: No spec applicable to program Gadget.whileLoopPartial 0
   (fun __u __s => if h_loop : __s < n✝ then pure (ForInStep.yield (__s + 1)) else pure (ForInStep.done __s))
-  (fun i => ⌜⟪invariant1 : True⟫⌝) fun i =>
-  ⌜⟪invariant1 : True⟫⌝ ⊓
-    ⌜⟪h_done_with : ¬i < n✝⟫⌝ in monad NoWPPartialMonad. Candidates were [SpecProof.global Loop.Spec.whileLoop_partial].
+  (fun i => ⌜⟪invariant1 : True⟫⌝)
+  none in monad NoWPPartialMonad. Candidates were [SpecProof.global Loop.Spec.whileLoopPartial].
 -/
 #guard_msgs in
 prove_correct badWhileNoWPPartial by
@@ -201,6 +200,142 @@ method badSignalsUntyped returns (res : Nat)
   ensures res = 0
 do
   return 0
+
+/- A clause must take the arguments of the monad's assertions: here, the state. -/
+/-- error: `requires1` must take 1 argument (Nat), but takes none -/
+#guard_msgs in
+method badRequiresNoState (x : Nat) returns (res : Nat) in StateM Nat
+  requires x > 0
+  ensures (s : Nat) => res = x
+do
+  return x
+
+/-- error: `pos` must take 1 argument (Nat), but takes none -/
+#guard_msgs in
+method badNamedRequiresNoState (x : Nat) returns (res : Nat) in StateM Nat
+  requires pos: x > 0
+  ensures (s : Nat) => res = x
+do
+  return x
+
+/-- error: `ensures1` must take 1 argument (Nat), but takes none -/
+#guard_msgs in
+method badEnsuresNoState (x : Nat) returns (res : Nat) in StateM Nat
+  requires (s : Nat) => x > 0
+  ensures res = x
+do
+  return x
+
+/-- error: `requires1` must take 1 argument (Nat), but takes 2 -/
+#guard_msgs in
+method badRequiresTwoStates (x : Nat) returns (res : Nat) in StateM Nat
+  requires (s : Nat) (t : Nat) => s = t
+  ensures (s : Nat) => res = x
+do
+  return x
+
+/--
+error: argument 1 of `requires1` has type
+  Bool
+but should have type
+  Nat
+-/
+#guard_msgs in
+method badRequiresStateType (x : Nat) returns (res : Nat) in StateM Nat
+  requires (s : Bool) => s = true
+  ensures (s : Nat) => res = x
+do
+  return x
+
+/--
+error: argument 1 of `signals1` has type
+  Nat
+but should have type
+  String
+-/
+#guard_msgs in
+method badSignalsType (x : Nat) returns (res : Nat) in Except String
+  signals (e : Nat) => e = 0
+  ensures res = x
+do
+  return x
+
+/- The number of `signals` clauses must match the monad's exceptions. -/
+/-- error: too many `signals` clauses -/
+#guard_msgs in
+method badSignalsTooMany (x : Nat) returns (res : Nat) in Except String
+  signals (e : String) => e = ""
+  signals (e : String) => e = ""
+  ensures res = x
+do
+  return x
+
+/--
+error: missing a `signals` clause for
+  Unit → Prop
+-/
+#guard_msgs in
+method badSignalsMissing (x : Nat) returns (res : Nat) in ExceptT String (StateT Nat Option)
+  requires (s : Nat) => True
+  signals (e : String) (s : Nat) => e = "bad"
+  ensures (s : Nat) => res = x
+do
+  return x
+
+/- `signals False` for `Option` failure is coerced to `Unit → Prop`, so it is not reported. -/
+#guard_msgs in
+method okSignalsOption (x : Nat) returns (res : Nat) in Option
+  signals False
+  ensures res = x
+do
+  return x
+
+/- A failing clause is reported on the clause, also when it is an equation or a conjunction. -/
+/--
+@ +3:20...31
+error: `finish` failed
+-/
+#guard_msgs (positions := true, substring := true) in
+set_option velvet.verifyOnDefinition true in
+method badEqClause (n : Nat) returns (res : Nat)
+  ensures wrong_eq: res = n + 1
+do
+  return n
+
+/--
+@ +3:21...35
+error: `finish` failed
+-/
+#guard_msgs (positions := true, substring := true) in
+set_option velvet.verifyOnDefinition true in
+method badAndClause (n : Nat) returns (res : Nat)
+  ensures wrong_and: res > n ∧ True
+do
+  return n
+
+/--
+@ +3:16...33
+error: `finish` failed
+-/
+#guard_msgs (positions := true, substring := true) in
+set_option velvet.verifyOnDefinition true in
+method badAndBoth (n : Nat) returns (res : Nat)
+  ensures both: res > n ∧ res < n
+do
+  return n
+
+method badEqClauseProof (n : Nat) returns (res : Nat)
+  ensures wrong_eq: res = n + 1
+do
+  return n
+
+/--
+@ +0:20...31
+error: `finish` failed
+-/
+#guard_msgs (positions := true, substring := true) in
+prove_correct badEqClauseProof by
+  velvet_vcgen [badEqClauseProof] with finish
 
 /- Partial correctness loop in `Option` with `signals False` fails intrinsic verification.
    The while loop without a decreasing measure allows divergence (`divergence_post Option` is `True`),
@@ -237,3 +372,13 @@ do
     i := i + 1
   return i
 
+/- `fixpoint_induction` needs a method defined by `partial_fixpoint`. -/
+method notRec (n : Nat) returns (res : Nat)
+  ensures res = n
+do
+  return n
+
+/-- error: fixpoint_induction: `notRec` is not defined by `partial_fixpoint` -/
+#guard_msgs in
+prove_correct notRec by
+  fixpoint_induction notRec

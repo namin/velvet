@@ -1,13 +1,18 @@
-import Velvet.Core.FreerMonad.Defs
-import Velvet.Core.FreerMonad.Effects
-import Velvet.Core.Specs
-import Velvet.Core.Partial
-import Std.Internal.Do.Gadget.ForIn
-import Std.Internal.Do.Triple.SpecLemmas
+module
+
+public import Velvet.Core.FreerMonad.Defs
+public import Velvet.Core.FreerMonad.Effects
+public import Velvet.Core.Specs
+public import Velvet.Core.Partial
+public import Std.WP.Gadget.ForIn
+public import Velvet.Core.Loop.Specs
+public import Std.WP.Triple.SpecLemmas
+
+@[expose] public section
 
 open Lean.Order
 
-open Std.Internal.Do Std.Internal.Do.CompleteLattice Lean.Order Loop.Gadget WPPartial
+open Std.WP Lean.Order Loop.Gadget WPPartial
 
 
 theorem inf_mono [Assertion Pred] {P P' Q Q' : Pred} (hp : P ⊑ P') (hq : Q ⊑ Q'):
@@ -191,7 +196,7 @@ public noncomputable def wpMonadInst [WPMonad m Pred EPred]
 theorem soundness [WPMonad m Pred EPred] [HasInterpreter e m]
     [∀ γ, CCPO (m γ)] [MonoBind m] [∀ α, WP (e α) α Pred EPred] [LawfulEffWP e m Pred EPred]
     [WPPartial m Pred EPred div_post div_pre] (c : FreerMonad e α):
-    wp (m := m) c post epost ⊑ Std.Internal.Do.wp c.interp post epost := by
+    wp (m := m) c post epost ⊑ Std.WP.wp c.interp post epost := by
       induction c with
       | ret val =>
         simp [FreerMonad.wp, FreerMonad.interp]
@@ -201,7 +206,7 @@ theorem soundness [WPMonad m Pred EPred] [HasInterpreter e m]
         apply PartialOrder.rel_trans; rotate_left
         apply WPMonad.bind_le_wp_bind
         apply PartialOrder.rel_trans
-        · unfold Std.Internal.Do.wp
+        · unfold Std.WP.wp
           apply LawfulEffWP.ewp_le_wp_interp (m := m) (Pred := Pred) x _ epost
           exact (fun b => (k b).wp (m := m) post epost)
         · apply WP.wp_consequence
@@ -257,4 +262,14 @@ theorem soundness [WPMonad m Pred EPred] [HasInterpreter e m]
             exact PartialOrder.rel_trans (hdone b) (cont_ih b)
           · exact WPMonad.bind_le_wp_bind _ _ post epost
 
+variable (m) in
+/-- A triple for `x` under `wpMonadInst (m := m)`. -/
+abbrev Triple {e : Type u → Type v'} [WPMonad m Pred EPred] [∀ γ, CCPO (m γ)]
+    [∀ α, WP (e α) α Pred EPred] [WPPartial m Pred EPred div_post div_pre] {α : Type u}
+    (x : FreerMonad e α) (pre : Pred) (post : α → Pred) (epost : EPred) : Prop :=
+  letI := wpMonadInst (m := m) (e := e) (div_post := div_post) (div_pre := div_pre)
+  Std.WP.Triple x pre post epost
+
 end FreerMonad
+
+end

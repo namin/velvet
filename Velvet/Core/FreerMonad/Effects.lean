@@ -1,7 +1,11 @@
-import Velvet.Core.FreerMonad.Defs
-import Velvet.Core.Partial
+module
 
-open Std.Internal.Do Lean.Order
+public import Velvet.Core.FreerMonad.Defs
+public import Velvet.Core.Partial
+
+@[expose] public section
+
+open Std.WP Lean.Order
 
 universe u v v₁ v₂ w z
 
@@ -68,3 +72,5 @@ instance instLawfulEffWPSum [Monad m] [Assertion Pred] [Assertion EPred]
     match c with
     | .inl c => LawfulEffWP.ewp_le_wp_interp (m := m) c post epost
     | .inr c => LawfulEffWP.ewp_le_wp_interp (m := m) c post epost
+
+end

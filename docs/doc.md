@@ -17,7 +17,7 @@ You can combine automatic verification with interactive Lean proofs:
 
 ## 2. Quick Start
 
-The repository uses Lean **v4.34.0**, selected by `lean-toolchain`.
+The repository uses Lean **v4.35.0**, selected by `lean-toolchain`.
 
 `import Velvet` is enough for ordinary `method` declarations and `prove_correct`
 proofs.
@@ -157,6 +157,32 @@ prove_correct countUp by
   | succ k ih => unfold countUp; velvet_vcgen with finish
 ```
 
+When no argument decreases, prove the method by `fixpoint_induction` instead, which inducts on
+the approximations of the method. McCarthy's 91 function is an example: its recursive calls grow
+`n`, and pass one call's result to the other.
+
+```lean
+method rec f91 (n : Nat) returns (res : Nat) in Option
+  signals True
+  ensures res = if n > 100 then n - 10 else 91
+do
+  if n > 100 then
+    return n - 10
+  else
+    let r ← f91 (n + 11)
+    f91 r
+
+prove_correct f91 by
+  fixpoint_induction f91
+  all_goals velvet_vcgen with finish
+```
+
+`fixpoint_induction f91` abstracts the goal over `f91`, so the goal can be any statement about
+`f91`, not only its contract. It proves the admissibility side conditions of the induction itself,
+and leaves goals that do not involve its internals: the method's body, with the recursive calls
+going to an approximation that satisfies the goal, and for each triple, that its `signals` allow
+divergence, since fixpoint induction proves partial correctness.
+
 See [`Recursion.lean`](Velvet/Examples/Recursion.lean) for
 complete recursive proofs, including methods with `given` parameters.
 
@@ -232,6 +258,16 @@ for partial correctness:
   ```
 - Multiple signals stack nested `ExceptT` layers (e.g. `signals str : (e : String) => ...` and `signals nat : (e : Nat) => ...` infer `ExceptT String (ExceptT Nat Option) α`).
 
+Lean states Option failure as a postcondition over `Unit`, and an assertion `P` coerces
+to `fun _ => P`. So `signals False` works as written, and the generated specification
+shows it as `fun x => ⌜False⌝`. Two places need the `Unit` argument spelled out:
+
+- An Option failure clause that binds further arguments, such as the environment of
+  `OptionT (ReaderT Nat Option)`: `signals (_ : Unit) (env : Nat) => env = 0`.
+- A handwritten `Triple` about an Option-based program, whose failure condition is
+  written `(fun _ => False)` or `↑False`. A bare `False` fixes `Triple`'s failure type to
+  `Prop` before the program's WP instance is found, so no coercion applies.
+
 > 📁 **Examples**:
 > - Basic arithmetic: [`Sqrt.lean`](Velvet/Examples/Sqrt.lean)
 > - Binder types: [`BindersTest.lean`](Velvet/Examples/BindersTest.lean)
@@ -243,7 +279,7 @@ for partial correctness:
 
 ## 4. Total vs. Partial Correctness
 
-- **Total mode (default)**: `while` loops require a natural-number `decreasing` measure. For an inferred Option-based monad, the default failure postcondition is `False`, so a proved contract excludes Option failure/divergence under its precondition.
+- **Total mode (default)**: Velvet `while` loops require a natural-number `decreasing` measure. For an inferred Option-based monad, the default failure postcondition is `False`, so a proved contract excludes Option failure/divergence under its precondition.
 - **Partial mode**: `set_option velvet.semantics.termination "partial" in` allows `while` without a measure and changes the inferred Option failure postcondition to `True`. Normal returns must still satisfy `ensures`.
 
 `for` loops have no `decreasing` clause. For Option-based methods, explicitly
@@ -258,10 +294,19 @@ Use `prove_correct` to establish the contract; declaring the method alone does n
 
 ## 5. Loop Verification
 
-After `import Velvet`, `while` and single-collection `for` loops use Velvet's
-elaborators, including loops without inline clauses. In total mode, every
-`while` requires a `decreasing` clause. Lean's additional forms, such as parallel
-`for` and `while let`, retain their built-in behavior.
+After `import Velvet`, loops with Velvet clauses use Velvet's elaborators: a
+single-collection `for` with an `invariant` or `done_with` clause, and a `while` with an
+`invariant`, `decreasing` or `done_with` clause. In total mode, such a `while` requires a
+`decreasing` clause. A loop without any of these clauses is Lean's own loop. `velvet_vcgen`
+verifies Lean's own `for` without an invariant: each exit, and finishing the last element, goes
+straight to the code after the loop with what is known there, and an empty collection reaches it
+directly. Lean's own `while` needs Lean's loop annotations, except in partial mode, where Velvet
+verifies it as a loop with invariant `True`. Lean's additional forms, such as parallel `for` and
+`while let`, retain their built-in behavior.
+
+Lean's own loop annotations, written `invariant exit => P`, stay available after
+`import Velvet` and are proved with Lean's `vcgen`; `exit` is `true` once the loop has
+left. Velvet's named clauses are proved with `velvet_vcgen`.
 
 ### `while` Loops
 
@@ -285,7 +330,7 @@ do
 ```
 
 #### 1. Pure State Invariants (No `done_with` needed)
-If an invariant only mentions outer mutable state variables (e.g. `s`, `x`, `y`), Velvet automatically uses the invariant as **both the step invariant and the loop-exit condition**:
+If an invariant only mentions outer mutable state variables (e.g. `s`, `x`, `y`), it holds before the loop and after every iteration, and the code after the loop starts from it once the elements run out:
 
 ```lean
 set_option velvet.verifyOnDefinition true in
@@ -328,8 +373,9 @@ do
   return x
 ```
 
-#### 3. In-Scope Membership Proof (`for h : x in xs`)
-You can bind a proof that the current element belongs to the collection:
+#### 3. In-Scope Membership Proof (`h_mem`, or `for h : x in xs`)
+The body of a `for` loop with clauses has a proof that the current element belongs to the
+collection, named `h_mem`:
 
 ```lean
 set_option velvet.verifyOnDefinition true in
@@ -338,24 +384,56 @@ method memberBound (xs : List Nat) (bound : Nat) returns (sum : Nat)
   ensures sum ≥ 0
 do
   let mut s := 0
-  for h : x in xs
+  for x in xs
     invariant nonneg: s ≥ 0
   do
-    assert h_in: x ∈ xs  -- `h : x ∈ xs` is in scope!
+    have _ : x ∈ xs := h_mem  -- `h_mem : x ∈ xs` is in scope
     s := s + x
   return s
 ```
 
+`for h : x in xs` names it `h` instead. A `for` loop without clauses is Lean's own, which has the
+proof only with `h :`.
+
 #### 4. Control Flow: `break`, `continue`, and Early `return`
-Velvet supports standard imperative control flow inside both `while` and `for` loops:
-- **`continue`**: Skips the remainder of the current iteration while preserving the loop invariant.
-- **`break`**: Exits the loop early (specifying `done_with` handles the early exit condition).
-- **`return`**: Returns directly from the enclosing method from inside the loop body.
+`while` and `for` loops support `break`, `continue` and `return`. Each way of leaving or continuing
+the loop has its own obligation:
+
+| | Without `done_with` | With `done_with D` |
+|---|---|---|
+| End of the body, `continue` | the invariants (and, for `while`, a smaller measure) | the same |
+| `while` condition false, last element of a `for` | the code after the loop is verified from the invariants (and `¬cond`) | the invariants and `D` |
+| `break` | the code after the loop is verified from what is known at the `break` | the invariants and `D` |
+| `return` | `ensures` is checked where the `return` happens | the same |
+
+Without `done_with`, the code after a loop is verified once for each way of leaving it, each time
+with that exit's facts. With `done_with`, it is verified once, from the invariants and `D` alone,
+which keeps the number of verification conditions down when a loop has many exits:
+
+```lean
+method breakAtFive (n : Nat) returns (res : Nat)
+  ensures res ≤ n
+do
+  let mut i := 0
+  while i < n
+    invariant bound: i ≤ n
+    decreasing n - i
+  do
+    if i = 5 then break   -- the code after the loop sees `i = 5` and `i < n`
+    i := i + 1
+  return i                -- …and, after the normal exit, `bound` and `¬i < n`
+```
+
+In the verification conditions, the loop condition's hypothesis is named after `while h : cond`,
+or `h_loop` by default. In `for` loops, the facts about the position in the collection are named
+`h_mem` (the element is in the collection), `h_prefix` (the collection is `pref ++ x :: rest`),
+`h_last` (`rest = []`, for Lean's own `for`), and `h_empty` / `h_nonempty` on entry.
+
+A `return` inside a nested `do` block, as in `let v ← (do … return e)`, leaves only that block.
 
 > 📁 **Examples**:
 > - Loop patterns & invariants: [`Loops.lean`](Velvet/Examples/Loops.lean)
 > - `break`, `continue`, early `return`: [`LoopControl.lean`](Velvet/Examples/LoopControl.lean)
-> - Range loops: [`LoopsExplicitVCs.lean`](Velvet/Examples/LoopsExplicitVCs.lean)
 
 ---
 
@@ -553,12 +631,10 @@ All examples are located in [`Velvet/Examples/`](Velvet/Examples):
 | [`InsertionSort.lean`](Velvet/Examples/InsertionSort.lean) | In-place insertion sort |
 | [`RunLengthEncoding.lean`](Velvet/Examples/RunLengthEncoding.lean) | Run-length list encoding |
 | [`Loops.lean`](Velvet/Examples/Loops.lean) | Loop patterns (`while`, `for in`, multi-state) |
-| [`LoopsExplicitVCs.lean`](Velvet/Examples/LoopsExplicitVCs.lean) | Explicit subgoal proofs with `case <tag>` |
 | [`BindersTest.lean`](Velvet/Examples/BindersTest.lean) | All supported parameter binder kinds and `given` clauses |
 | [`Recursion.lean`](Velvet/Examples/Recursion.lean) | Recursive `method rec` definitions |
 | [`MatchRecursion.lean`](Velvet/Examples/MatchRecursion.lean) | Pattern matching recursion |
 | [`StateT.lean`](Velvet/Examples/StateT.lean) | Stateful verification (`StateT`, `ReaderT`) |
-| [`StateTExplicitVCs.lean`](Velvet/Examples/StateTExplicitVCs.lean) | Explicit VC proofs for `StateT` |
 | [`AutomaticExceptionInference.lean`](Velvet/Examples/AutomaticExceptionInference.lean) | Exception channel inference |
 | [`HypNaming.lean`](Velvet/Examples/HypNaming.lean) | Condition hypothesis naming (`if`, dependent `if`, `match`) |
 | [`LiftingExamples.lean`](Velvet/Examples/LiftingExamples.lean) | Monad lifting across transformer stacks |
@@ -566,7 +642,7 @@ All examples are located in [`Velvet/Examples/`](Velvet/Examples):
 | [`IntrinsicVerification.lean`](Velvet/Examples/IntrinsicVerification.lean) | Elaboration-time automatic verification (`velvet.verifyOnDefinition`) |
 | [`VelvetAndIntrinsicVerification.lean`](Velvet/Examples/VelvetAndIntrinsicVerification.lean) | Interoperability with intrinsic contracts and `given` |
 | [`ErrorMsgs.lean`](Velvet/Examples/ErrorMsgs.lean) | Compiler error diagnostic tests |
-| [`LoopControl.lean`](Velvet/Examples/LoopControl.lean) | Partial loops, `break`, `continue`, and early return |
+| [`LoopControl.lean`](Velvet/Examples/LoopControl.lean) | `break`, `continue`, early `return` and `done_with` in `while` and `for` loops |
 | [`SimplestSort.lean`](Velvet/Examples/SimplestSort.lean) | Sorting with interactive invariant proofs |
 | [`NonDet.lean`](Velvet/Examples/NonDet.lean) | Demonic/angelic choice, finders, loops, and execution |
 | [`Testing.lean`](Velvet/Examples/Testing.lean) | Generated contract checkers and custom decidability |
